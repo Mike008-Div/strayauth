@@ -151,7 +151,8 @@ impl Report {
         let bad = self.unexpected(functions).count() + self.skipped().count();
         assert!(
             bad == 0,
-            "{bad} authorization(s) not shown to be tied to the call\n{self}"
+            "{bad} authorization(s) not shown to be tied to the call\n{}",
+            self.display_allowing(functions)
         );
     }
 
@@ -160,13 +161,32 @@ impl Report {
         &'r self,
         functions: &'r [&'r str],
     ) -> impl Iterator<Item = &'r Finding> + 'r {
-        self.detached().filter(move |finding| {
-            let named = finding
-                .entry
-                .root()
-                .is_some_and(|root| functions.contains(&root.function().as_str()));
-            !named || matches!(finding.verdict, Verdict::Broken(_))
-        })
+        self.detached()
+            .filter(move |finding| !finding.is_accepted(functions))
+    }
+
+    /// Formats this report as text, marking unbroken detached findings that start at one of
+    /// `functions` as accepted instead of detached.
+    pub fn display_allowing<'a>(&'a self, functions: &'a [&'a str]) -> impl std::fmt::Display + 'a {
+        struct Allowed<'a>(&'a Report, &'a [&'a str]);
+        impl std::fmt::Display for Allowed<'_> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.0.fmt_with(f, self.1)
+            }
+        }
+        Allowed(self, functions)
+    }
+
+    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, allowed: &[&str]) -> std::fmt::Result {
+        let contract = shown(&self.call.as_xdr().contract_address, f.alternate());
+        writeln!(f, "call {contract}.{}", self.call.function())?;
+        if self.findings.is_empty() {
+            writeln!(f, "  needs no signed authorization")?;
+        }
+        for finding in &self.findings {
+            finding.fmt_with(f, finding.is_accepted(allowed))?;
+        }
+        Ok(())
     }
 
     /// Fail the test if a detached call breaks an invariant. Harmless detached calls pass.
@@ -186,21 +206,19 @@ impl Report {
 /// `{}` shortens addresses, and `{:#}` prints them in full.
 impl std::fmt::Display for Report {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let contract = shown(&self.call.as_xdr().contract_address, f.alternate());
-        writeln!(f, "call {contract}.{}", self.call.function())?;
-        if self.findings.is_empty() {
-            writeln!(f, "  needs no signed authorization")?;
-        }
-        for finding in &self.findings {
-            finding.fmt(f)?;
-        }
-        Ok(())
+        self.fmt_with(f, &[])
     }
 }
 
 /// `{}` shortens addresses, and `{:#}` prints them in full.
 impl std::fmt::Display for Finding {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.fmt_with(f, false)
+    }
+}
+
+impl Finding {
+    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, accepted: bool) -> std::fmt::Result {
         let who = shown(&self.entry.authorizer, f.alternate());
         let root = self.root(f.alternate());
         match &self.verdict {
@@ -214,6 +232,10 @@ impl std::fmt::Display for Finding {
             Verdict::Refused(why) => writeln!(
                 f,
                 "  ok       {who} signs {root}; submitted alone it is refused: {why}"
+            )?,
+            Verdict::Detached if accepted => writeln!(
+                f,
+                "  accepted {who} signs {root}; anyone holding it can submit it alone"
             )?,
             Verdict::Detached => writeln!(
                 f,
@@ -253,7 +275,7 @@ impl std::fmt::Display for Finding {
         }
         for difference in &self.differences {
             f.write_str("             ")?;
-            difference.fmt(f)?;
+            std::fmt::Display::fmt(difference, f)?;
             writeln!(f)?;
             if let Some(numbers) = &difference.numbers {
                 writeln!(f, "               {numbers}")?;
@@ -270,6 +292,16 @@ impl std::fmt::Display for Finding {
 }
 
 impl Finding {
+    /// Whether this finding is accepted by `functions`: it went through alone without breaking an
+    /// invariant, and starts at one of these functions.
+    pub fn is_accepted(&self, functions: &[&str]) -> bool {
+        matches!(self.verdict, Verdict::Detached)
+            && self
+                .entry
+                .root()
+                .is_some_and(|root| functions.contains(&root.function().as_str()))
+    }
+
     /// The watched number with this name, or `None` if nothing by that name was watched or the inner
     /// call did not go through. Tests that watch several numbers no longer depend on their order.
     /// With two numbers of the same name, the first one is returned.
@@ -428,5 +460,55 @@ mod tests {
             transfer("transfer", &[contract(1), contract(2), contract(3)]),
             None
         );
+    }
+
+    #[test]
+    fn accepted_marks_only_unbroken_detached_findings() {
+        use soroban_sdk::xdr::{
+            InvokeContractArgs, ScSymbol, SorobanAuthorizedFunction, SorobanAuthorizedInvocation,
+            VecM,
+        };
+        let make = |function: &str, verdict: Verdict| Finding {
+            entry: Entry {
+                authorizer: ScAddress::Contract(ContractId(Hash([1; 32]))),
+                invocation: SorobanAuthorizedInvocation {
+                    function: SorobanAuthorizedFunction::ContractFn(InvokeContractArgs {
+                        contract_address: ScAddress::Contract(ContractId(Hash([2; 32]))),
+                        function_name: ScSymbol(function.try_into().unwrap()),
+                        args: VecM::default(),
+                    }),
+                    sub_invocations: VecM::default(),
+                },
+            },
+            verdict,
+            after: vec![],
+            watched: vec![],
+            differences: vec![],
+            call_still_works: None,
+        };
+        let report = Report {
+            call: Call::from(InvokeContractArgs {
+                contract_address: ScAddress::Contract(ContractId(Hash([2; 32]))),
+                function_name: ScSymbol("deposit".try_into().unwrap()),
+                args: VecM::default(),
+            }),
+            findings: vec![
+                make("transfer", Verdict::Detached),
+                make("transfer", Verdict::Broken(vec!["backed".to_string()])),
+                make("approve", Verdict::Detached),
+                make("deposit", Verdict::Tied),
+            ],
+        };
+        assert!(report.findings[0].is_accepted(&["transfer"]));
+        assert!(!report.findings[0].is_accepted(&[]));
+        assert!(!report.findings[1].is_accepted(&["transfer"]));
+        assert!(!report.findings[2].is_accepted(&["transfer"]));
+        assert!(!report.findings[3].is_accepted(&["deposit"]));
+
+        let text = report.display_allowing(&["transfer"]).to_string();
+        assert!(text.contains("  accepted "), "{text}");
+        assert!(text.contains("  BROKEN   "), "{text}");
+        assert!(text.contains("  DETACHED "), "{text}");
+        assert_eq!(report.display_allowing(&[]).to_string(), report.to_string());
     }
 }

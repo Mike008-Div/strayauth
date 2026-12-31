@@ -19,6 +19,7 @@ can appear without a new version, so ignore fields you do not know.
         "args": ["AAAAEgAAAAAAAAAA…", "AAAAEgAAAAHi7j…", "AAAACgAAAAAAAAAA…"]
       },
       "verdict": "detached",
+      "accepted": false,
       "reason": null,
       "after": [],
       "differences": [
@@ -43,6 +44,7 @@ Addresses and `args` are printed in full. They are shortened here to fit.
 | `root` | Where the entry starts. `null` for a contract creation. |
 | `root.args` | The arguments of that call, each one an `ScVal` in base64 XDR, in order. `call` has them too. |
 | `verdict` | `tied`, `covered`, `refused`, `detached`, `broken` or `skipped`. See [Concepts](../concepts.md#verdicts). |
+| `accepted` | Whether `--allow` accepts this finding. Always `false` when an invariant broke or the verdict is not `detached`. |
 | `reason` | Why it was refused or skipped, or the broken invariants. Otherwise `null`. |
 | `after` | Positions in `findings` of stray entries that had to be submitted first. |
 | `differences` | Ledger entries that end up differently from the whole call: `missing`, `extra` or `changed`. |

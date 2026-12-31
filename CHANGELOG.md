@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Added
 
+- `strayauth replay` marks findings accepted by `--allow` in the text (`accepted`), JSON (`accepted: true`,
+  keeping `verdict: "detached"`) and Markdown (`✅`, `goes through, accepted`) reports without hiding them. A
+  finding that broke an invariant is never marked as accepted
+  ([#44](https://github.com/standing-order-labs/strayauth/issues/44)).
 - `strayauth replay --full-addresses` prints every address in the text report in full. In the library, `{:#}` does
   the same for `Report`, `Finding` and `Difference`
   ([#11](https://github.com/standing-order-labs/strayauth/issues/11)).

@@ -25,16 +25,20 @@ fn call(call: &Call) -> Value {
 }
 
 /// The report of `strayauth replay`.
-pub fn replay(tx: &ContractTx, report: &Report) -> Value {
+pub fn replay(tx: &ContractTx, report: &Report, allow: &[&str]) -> Value {
     json!({
         "version": VERSION,
         "call": call(&report.call),
         "source": address(&tx.source),
-        "findings": report.findings.iter().map(finding).collect::<Vec<_>>(),
+        "findings": report
+            .findings
+            .iter()
+            .map(|f| finding(f, allow))
+            .collect::<Vec<_>>(),
     })
 }
 
-fn finding(finding: &Finding) -> Value {
+fn finding(finding: &Finding, allow: &[&str]) -> Value {
     let (verdict, reason) = match &finding.verdict {
         Verdict::Tied => ("tied", None),
         Verdict::Covered => ("covered", None),
@@ -47,6 +51,7 @@ fn finding(finding: &Finding) -> Value {
         "authorizer": address(&finding.entry.authorizer),
         "root": finding.entry.root().as_ref().map(call),
         "verdict": verdict,
+        "accepted": finding.is_accepted(allow),
         "reason": reason,
         "after": finding.after,
         "differences": finding.differences.iter().map(difference).collect::<Vec<_>>(),
@@ -230,7 +235,7 @@ mod tests {
                 finding(Verdict::Skipped(Skip::Exhausted), vec![]),
             ],
         };
-        page_agrees("replay", "findings", &replay(&tx, &report));
+        page_agrees("replay", "findings", &replay(&tx, &report, &[]));
     }
 
     #[test]
@@ -263,5 +268,47 @@ mod tests {
     #[test]
     fn all_three_are_null_for_other_values() {
         assert_eq!(fields(None), [Value::Null, Value::Null, Value::Null]);
+    }
+
+    #[test]
+    fn accepted_is_true_only_for_allowed_unbroken_detached_findings() {
+        use crate::tx::tests::args;
+        use soroban_sdk::xdr::{SorobanAuthorizedFunction, SorobanAuthorizedInvocation, VecM};
+        use strayauth::Entry;
+
+        let make = |function: &str, verdict: Verdict| Finding {
+            entry: Entry {
+                authorizer: args(5, "x").contract_address,
+                invocation: SorobanAuthorizedInvocation {
+                    function: SorobanAuthorizedFunction::ContractFn(args(9, function)),
+                    sub_invocations: VecM::default(),
+                },
+            },
+            verdict,
+            after: vec![],
+            watched: vec![],
+            differences: vec![],
+            call_still_works: None,
+        };
+        let tx = ContractTx {
+            call: Call::from(args(9, "deposit")),
+            source: args(1, "src").contract_address,
+            auth: vec![],
+        };
+        let report = Report {
+            call: tx.call.clone(),
+            findings: vec![
+                make("transfer", Verdict::Detached),
+                make("transfer", Verdict::Broken(vec!["backed".to_string()])),
+                make("approve", Verdict::Detached),
+            ],
+        };
+        let out = replay(&tx, &report, &["transfer"]);
+        assert_eq!(out["findings"][0]["verdict"], "detached");
+        assert_eq!(out["findings"][0]["accepted"], true);
+        assert_eq!(out["findings"][1]["verdict"], "broken");
+        assert_eq!(out["findings"][1]["accepted"], false);
+        assert_eq!(out["findings"][2]["verdict"], "detached");
+        assert_eq!(out["findings"][2]["accepted"], false);
     }
 }

@@ -148,15 +148,32 @@ fn a_name_that_matches_nothing_gets_a_warning_and_changes_nothing_else() {
         let (_, report, errors) = replay(format, &[]);
         assert!(report.contains("transfer"), "{report}");
         assert_eq!(errors, "");
-        // A name that does its job.
-        let matching = replay(format, &["transfer"]);
-        assert_eq!(matching, (Some(0), report.clone(), String::new()));
-        // A typing mistake accepts nothing.
+        // A name that does its job marks the finding as accepted without hiding it.
+        let (code, accepted, errors) = replay(format, &["transfer"]);
+        assert_eq!((code, errors.as_str()), (Some(0), ""));
+        assert!(accepted.contains("transfer"), "{accepted}");
+        assert_ne!(accepted, report, "{format} should mark accepted findings");
+        // A typing mistake accepts nothing and leaves the report unchanged.
         let typo = replay(format, &["tranfer"]);
         assert_eq!(typo, (Some(1), report.clone(), warning("tranfer")));
         // Only the name without a match is mentioned, and it is mentioned once. `deposit` is the call
         // itself, which is never detached.
         let mixed = replay(format, &["deposit", "transfer", "deposit"]);
-        assert_eq!(mixed, (Some(0), report, warning("deposit")));
+        assert_eq!(mixed, (Some(0), accepted, warning("deposit")));
     }
+
+    // Check the exact accepted markers in each format.
+    let (_, text, _) = replay("text", &["transfer"]);
+    assert!(text.contains("  accepted "), "{text}");
+    assert!(!text.contains("  DETACHED "), "{text}");
+
+    let (_, json_text, _) = replay("json", &["transfer"]);
+    let json: Value = serde_json::from_str(&json_text).unwrap();
+    assert_eq!(json["findings"][0]["verdict"], "detached");
+    assert_eq!(json["findings"][0]["accepted"], true);
+
+    let (_, md, _) = replay("markdown", &["transfer"]);
+    let row = md.lines().last().unwrap();
+    assert!(row.starts_with("| ✅ | "), "{row}");
+    assert!(row.contains("goes through, accepted"), "{row}");
 }

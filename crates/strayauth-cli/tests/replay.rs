@@ -126,7 +126,9 @@ fn an_allowed_entry_exits_with_zero_and_is_still_reported() {
         result_of(&saved.ledger, request)
     });
     assert_eq!(code, Some(0), "{report}{errors}");
-    assert!(report.contains("  DETACHED "), "{report}");
+    assert!(report.contains("  accepted "), "{report}");
+    assert!(report.contains(".transfer; anyone holding it"), "{report}");
+    assert!(!report.contains("  DETACHED "), "{report}");
     assert_eq!(errors, "");
 }
 

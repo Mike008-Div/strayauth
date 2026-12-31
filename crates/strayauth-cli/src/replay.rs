@@ -283,10 +283,11 @@ fn address(env: &Env, address: &ScAddress) -> Address {
 }
 
 /// The report `strayauth replay` prints.
-pub fn text(tx: &ContractTx, report: &Report, full_addresses: bool) -> String {
+pub fn text(tx: &ContractTx, report: &Report, allow: &[&str], full_addresses: bool) -> String {
+    let shown = report.display_allowing(allow);
     let mut out = match full_addresses {
-        true => format!("{report:#}"),
-        false => report.to_string(),
+        true => format!("{shown:#}"),
+        false => shown.to_string(),
     };
     if report
         .detached()
@@ -416,8 +417,8 @@ mod tests {
             "entries should be cached, got {} lookups",
             lookups.get()
         );
-        assert!(!text(&tx, &report, false).contains("note:"));
-        let table = crate::markdown::replay(&tx, &report);
+        assert!(!text(&tx, &report, &[], false).contains("note:"));
+        let table = crate::markdown::replay(&tx, &report, &[]);
         let row = table.lines().last().unwrap();
         assert!(row.starts_with("| ❌ | C"), "{row}");
         // The cell where the entry starts names the amount and the whole recipient: the vault.
@@ -429,16 +430,17 @@ mod tests {
             )),
             "{row}"
         );
-        let json = crate::json::replay(&tx, &report);
+        let json = crate::json::replay(&tx, &report, &[]);
         assert_eq!(json["version"], 1);
         assert_eq!(json["findings"][0]["verdict"], "detached");
+        assert_eq!(json["findings"][0]["accepted"], false);
         assert_eq!(json["findings"][0]["root"]["function"], "transfer");
         let difference = &json["findings"][0]["differences"][0];
         assert_eq!(difference["kind"], "missing");
         assert_eq!(difference["before"], serde_json::Value::Null);
         assert_eq!(difference["intended"], "100");
         assert_eq!(difference["detached"], serde_json::Value::Null);
-        assert!(text(&tx, &report, false)
+        assert!(text(&tx, &report, &[], false)
             .contains("\n               none before, 100 as intended, none after the replay\n"));
         assert_eq!(json["findings"][0]["callStillWorks"], false);
     }
@@ -679,7 +681,7 @@ mod tests {
         let (server, mut tx) = server(u32::MAX);
         let report = run(server, &tx, 0, &[]).unwrap();
         tx.source = report.findings[0].entry.authorizer.clone();
-        assert!(text(&tx, &report, false).contains("note:"));
+        assert!(text(&tx, &report, &[], false).contains("note:"));
     }
 }
 
