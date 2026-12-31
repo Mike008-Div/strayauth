@@ -5,12 +5,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## Unreleased
 
-### Changed
-
-- `ProbeError::InvariantNeverHeld` is now a struct variant `{ name: String, after_call: bool }` and its
-  message says whether the invariant failed before or after the ordinary call
-  ([#39](https://github.com/standing-order-labs/strayauth/issues/39)).
-
 ### Added
 
 - `Probe::signed_by` lets a test supply a signing function for a deployed contract account (such as a smart
@@ -56,6 +50,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Changed
 
+- `ProbeError::InvariantNeverHeld` is now a struct variant `{ name: String, after_call: bool }` and its
+  message says whether the invariant failed before or after the ordinary call
+  ([#39](https://github.com/standing-order-labs/strayauth/issues/39)).
 - `strayauth replay` fetches the contracts and accounts that a transaction names, and the code of these contracts, in
   two requests before the call runs. Before, each entry had a request of its own
   ([#23](https://github.com/standing-order-labs/strayauth/issues/23)).
