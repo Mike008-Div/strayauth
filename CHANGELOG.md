@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Added
 
+- `Probe::signed_by` lets a test supply a signing function for a deployed contract account (such as a smart
+  wallet), so its own `__check_auth` runs during confirmation and every replay while keeping the same nonces
+  ([#29](https://github.com/standing-order-labs/strayauth/issues/29)).
 - `strayauth replay` marks findings accepted by `--allow` in the text (`accepted`), JSON (`accepted: true`,
   keeping `verdict: "detached"`) and Markdown (`✅`, `goes through, accepted`) reports without hiding them. A
   finding that broke an invariant is never marked as accepted

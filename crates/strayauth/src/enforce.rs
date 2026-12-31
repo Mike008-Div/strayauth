@@ -37,16 +37,23 @@ impl std::fmt::Display for Unsupported {
     }
 }
 
+/// Produces the signature value a contract account's `__check_auth` expects for a 32-byte payload.
+pub(crate) type Signer<'a> = &'a dyn Fn(&Env, &[u8; 32]) -> ScVal;
+
 /// Check whether this library can sign for `authorizer` in `env`.
 ///
 /// `assumed` lists deployed contracts whose signature the author told us to take for granted.
+/// `signed` lists deployed contracts for which the author supplied a signing function.
 pub(crate) fn can_sign(
     env: &Env,
     authorizer: &ScAddress,
     assumed: &[ScAddress],
+    signed: &[ScAddress],
 ) -> Result<(), Unsupported> {
     match authorizer {
-        ScAddress::Contract(_) if assumed.contains(authorizer) => return Ok(()),
+        ScAddress::Contract(_) if signed.contains(authorizer) || assumed.contains(authorizer) => {
+            return Ok(());
+        }
         ScAddress::Contract(_) => {}
         ScAddress::Account(id) if account::exists(env, id) => return Ok(()),
         ScAddress::Account(_) => return Err(Unsupported::MissingAccount),
@@ -68,10 +75,23 @@ pub(crate) fn can_sign(
 
 /// Give `entries` test signatures and make the host enforce them and nothing else.
 ///
-/// `nonces` holds the position of each entry in the recording. Reusing a position reuses the
+/// `entries` pairs each entry with its position in the recording. Reusing a position reuses the
 /// nonce, which is what happens when the same signed entry is submitted twice.
-pub(crate) fn enforce(env: &Env, entries: &[(usize, &Entry)]) {
+///
+/// Entries whose authorizer appears in `signers` keep their deployed contract intact and are
+/// signed with the supplied function, so the contract's own `__check_auth` runs.
+pub(crate) fn enforce(env: &Env, entries: &[(usize, &Entry)], signers: &[(ScAddress, Signer<'_>)]) {
+    let signer_for = |address: &ScAddress| {
+        signers
+            .iter()
+            .rev()
+            .find(|(who, _)| who == address)
+            .map(|(_, sign)| *sign)
+    };
     for (_, entry) in entries {
+        if signer_for(&entry.authorizer).is_some() {
+            continue;
+        }
         match &entry.authorizer {
             ScAddress::Account(id) => account::use_test_key(env, id),
             other => accept_any_signature(env, other),
@@ -87,7 +107,10 @@ pub(crate) fn enforce(env: &Env, entries: &[(usize, &Entry)]) {
                 signature_expiration_ledger: expires,
                 signature: ScVal::Void,
             };
-            if let ScAddress::Account(_) = entry.authorizer {
+            if let Some(sign) = signer_for(&entry.authorizer) {
+                let payload = account::payload(env, &credentials, &entry.invocation);
+                credentials.signature = sign(env, &payload);
+            } else if let ScAddress::Account(_) = entry.authorizer {
                 credentials.signature = account::sign(env, &credentials, &entry.invocation);
             }
             SorobanAuthorizationEntry {

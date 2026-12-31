@@ -15,6 +15,7 @@ Each record says what was decided, what follows from it, and what was turned dow
 11. [Look at every entry again after a replay](0011-check-for-changes-after-a-replay.md)
 12. [Try every order of earlier entries, up to a limit](0012-try-every-order-up-to-a-limit.md)
 13. [Ask for the obvious entries together](0013-ask-for-the-obvious-entries-together.md)
+14. [Sign for contract accounts with a closure](0014-sign-for-contract-accounts.md)
 
 To propose a new one, copy the headings of any record, take the next number, and open a pull request.
 A record is not edited after it is accepted. A later record replaces it and links back.

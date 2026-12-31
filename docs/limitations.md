@@ -18,8 +18,11 @@ exposed. Findings apply when someone else submits: a relayer, a sponsor, or anot
 transaction. The tool assumes that case unless you name the submitter with `Probe::submitted_by`.
 
 **Contract authorizers.** When a deployed contract signs, such as a smart wallet, the library cannot
-make its signature. The probe ends in an error until you say `assume_signed_by`. The wallet is then
-replaced by one that approves everything, so the wallet's own rules are not tested.
+make its signature on its own. The probe ends in an error until you either supply a signing function
+with `Probe::signed_by` (which keeps the deployed wallet and runs its own `__check_auth` during
+confirmation and every replay) or say `assume_signed_by` (which replaces the wallet with one that
+approves everything, so the wallet's own rules are not tested). The command line only supports
+`--assume-signed`.
 
 **Contract creations.** Entries that authorize creating a contract are reported and not replayed.
 

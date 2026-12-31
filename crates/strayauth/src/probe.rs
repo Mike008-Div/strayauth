@@ -1,7 +1,7 @@
 //! Run a call in the Soroban test host and look at what it asks people to sign.
 
 use crate::{
-    enforce::{can_sign, enforce},
+    enforce::{can_sign, enforce, Signer},
     report::{Finding, Report, Skip, Verdict, Watched},
     state, Call, Entry, Tie, Unsupported,
 };
@@ -9,7 +9,7 @@ use soroban_ledger_snapshot::LedgerSnapshot;
 use soroban_sdk::{
     testutils::{EnvTestConfig, Ledger as _, LedgerInfo, SnapshotSource, SnapshotSourceInput},
     xdr::{ScAddress, ScVal},
-    Address, Env, Error, InvokeError, TryFromVal, Val,
+    Address, Env, Error, IntoVal, InvokeError, TryFromVal, Val,
 };
 
 /// Roughly how many seconds pass between two ledgers.
@@ -27,6 +27,10 @@ use std::{
 
 /// Picks an address out of the scenario.
 type Who<'a, S> = Box<dyn Fn(&S) -> Address + 'a>;
+/// Signs a 32-byte authorization payload for a contract account.
+type ContractSigner<'a, S> = (Who<'a, S>, Box<dyn Fn(&Env, &S, &[u8; 32]) -> ScVal + 'a>);
+/// The same signer once the scenario is known, so that it takes only the payload.
+type BoundSigner<'a> = Box<dyn Fn(&Env, &[u8; 32]) -> ScVal + 'a>;
 type Setup<'a, S> = Box<dyn Fn(&Env) -> S + 'a>;
 type MakeCall<'a, S> = Box<dyn Fn(&Env, &S) -> Call + 'a>;
 type Number<'a, S> = (String, Box<dyn Fn(&Env, &S) -> i128 + 'a>);
@@ -106,6 +110,7 @@ pub struct Probe<'a, S> {
     ledger: Option<Ledger>,
     submitter: Option<Who<'a, S>>,
     assumed: std::vec::Vec<Who<'a, S>>,
+    signers: std::vec::Vec<ContractSigner<'a, S>>,
     max_orders: usize,
 }
 
@@ -181,6 +186,7 @@ impl<'a, S> Probe<'a, S> {
             ledger: None,
             submitter: None,
             assumed: std::vec::Vec::new(),
+            signers: std::vec::Vec::new(),
             max_orders: MAX_ORDERS,
         }
     }
@@ -196,11 +202,60 @@ impl<'a, S> Probe<'a, S> {
         self
     }
 
+    /// Sign for a deployed contract account, such as a smart wallet, so that its own
+    /// `__check_auth` runs during confirmation and every replay. May be used more than once.
+    ///
+    /// `sign` receives the environment, the scenario state and the 32-byte authorization payload
+    /// hash, and returns the signature value the contract's `__check_auth` expects. Unlike
+    /// [`assume_signed_by`](Self::assume_signed_by), the contract is not replaced, so its own
+    /// rules run for real.
+    pub fn signed_by<T>(
+        mut self,
+        who: impl Fn(&S) -> Address + 'a,
+        sign: impl Fn(&Env, &S, &[u8; 32]) -> T + 'a,
+    ) -> Self
+    where
+        T: IntoVal<Env, Val>,
+    {
+        self.signers.push((
+            Box::new(who),
+            Box::new(move |env, state, payload| {
+                let value: Val = sign(env, state, payload).into_val(env);
+                ScVal::try_from_val(env, &value).unwrap_or(ScVal::Void)
+            }),
+        ));
+        self
+    }
+
     fn assumed(&self, state: &S) -> std::vec::Vec<ScAddress> {
         self.assumed
             .iter()
             .map(|who| ScAddress::from(&who(state)))
             .collect()
+    }
+
+    fn signed_addresses(&self, state: &S) -> std::vec::Vec<ScAddress> {
+        self.signers
+            .iter()
+            .map(|(who, _)| ScAddress::from(&who(state)))
+            .collect()
+    }
+
+    fn enforce_with(&self, env: &Env, state: &S, entries: &[(usize, &Entry)]) {
+        let bound: std::vec::Vec<(ScAddress, BoundSigner<'_>)> = self
+            .signers
+            .iter()
+            .map(|(who, sign)| {
+                let address = ScAddress::from(&who(state));
+                let f: BoundSigner<'_> = Box::new(move |env, payload| sign(env, state, payload));
+                (address, f)
+            })
+            .collect();
+        let signers: std::vec::Vec<(ScAddress, Signer<'_>)> = bound
+            .iter()
+            .map(|(address, f)| (address.clone(), f.as_ref()))
+            .collect();
+        enforce(env, entries, &signers);
     }
 
     /// Say who submits the transaction. Wallets then rely on the signature of the transaction
@@ -408,7 +463,8 @@ impl<'a, S> Probe<'a, S> {
     ) -> Result<Finding, Verdict> {
         let entry = &base.entries[position];
         let assumed = self.assumed(&state);
-        can_sign(&env, &entry.authorizer, &assumed)
+        let signed = self.signed_addresses(&state);
+        can_sign(&env, &entry.authorizer, &assumed, &signed)
             .map_err(|why| Verdict::Skipped(Skip::Authorizer(why)))?;
         env.ledger().with_mut(|ledger| {
             ledger.sequence_number = ledger.sequence_number.saturating_add(self.delay);
@@ -419,12 +475,12 @@ impl<'a, S> Probe<'a, S> {
         let mut held = std::vec::Vec::new();
         for (index, _) in earlier {
             let entry = &base.entries[*index];
-            if can_sign(&env, &entry.authorizer, &assumed).is_ok() {
+            if can_sign(&env, &entry.authorizer, &assumed, &signed).is_ok() {
                 held.push((*index, entry));
             }
         }
         held.push((position, entry));
-        enforce(&env, &held);
+        self.enforce_with(&env, &state, &held);
         let start = state::read(&env);
         let mut after = std::vec::Vec::new();
         for (index, call) in earlier {
@@ -435,7 +491,7 @@ impl<'a, S> Probe<'a, S> {
             }
             // The host uses up its list of entries with every call, so hand them over again.
             // Nonces that were spent stay spent.
-            enforce(&env, &held);
+            self.enforce_with(&env, &state, &held);
         }
         invoke(&env, root).map_err(|why| match why {
             Failure::Refused(why) => Verdict::Refused(why),
@@ -458,8 +514,9 @@ impl<'a, S> Probe<'a, S> {
             })
             .collect();
         // The nonce on this entry is now spent, so the call it was signed for usually fails.
-        enforce(
+        self.enforce_with(
             &env,
+            &state,
             &base
                 .entries
                 .iter()
@@ -546,17 +603,18 @@ impl<'a, S> Probe<'a, S> {
         self.check_invariants(&env, &state)?;
         let before = self.read(&env, &state).map_err(ProbeError::Panicked)?;
         let assumed = self.assumed(&state);
+        let signed_contracts = self.signed_addresses(&state);
         let mut signed = std::vec::Vec::new();
         let mut unsupported = None;
         for (position, entry) in entries.iter().enumerate() {
-            match can_sign(&env, &entry.authorizer, &assumed) {
+            match can_sign(&env, &entry.authorizer, &assumed, &signed_contracts) {
                 Ok(()) => signed.push((position, entry)),
                 Err(why) => {
                     unsupported.get_or_insert((entry.authorizer.clone(), why));
                 }
             }
         }
-        enforce(&env, &signed);
+        self.enforce_with(&env, &state, &signed);
         let start = state::read(&env);
         invoke(&env, &call).map_err(|why| match unsupported {
             Some((address, reason)) => ProbeError::Unsupported(address, reason),

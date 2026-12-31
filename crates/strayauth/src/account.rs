@@ -53,31 +53,42 @@ pub(crate) fn use_test_key(env: &Env, id: &AccountId) {
     let _ = env.host().add_ledger_entry(&key(id), &Rc::new(entry), None);
 }
 
-/// Sign an entry the way a wallet does, but with the test key.
-pub(crate) fn sign(
+/// The 32-byte hash the host passes to `__check_auth` and checks against classic account signers.
+pub(crate) fn payload(
     env: &Env,
     credentials: &SorobanAddressCredentials,
     invocation: &SorobanAuthorizedInvocation,
-) -> ScVal {
+) -> [u8; 32] {
     let preimage = HashIdPreimage::SorobanAuthorization(HashIdPreimageSorobanAuthorization {
         network_id: env.ledger().network_id().to_array().into(),
         nonce: credentials.nonce,
         signature_expiration_ledger: credentials.signature_expiration_ledger,
         invocation: invocation.clone(),
     });
-    sign_preimage(env, &preimage)
+    preimage_hash(env, &preimage)
 }
 
-fn sign_preimage(env: &Env, preimage: &HashIdPreimage) -> ScVal {
+fn preimage_hash(env: &Env, preimage: &HashIdPreimage) -> [u8; 32] {
     let bytes = preimage.to_xdr(Limits::none()).unwrap_or_default();
-    let payload = env
-        .crypto()
+    env.crypto()
         .sha256(&Bytes::from_slice(env, &bytes))
-        .to_array();
+        .to_array()
+}
+
+/// Sign an entry the way a wallet does, but with the test key.
+pub(crate) fn sign(
+    env: &Env,
+    credentials: &SorobanAddressCredentials,
+    invocation: &SorobanAuthorizedInvocation,
+) -> ScVal {
+    sign_hash(&payload(env, credentials, invocation))
+}
+
+fn sign_hash(payload: &[u8; 32]) -> ScVal {
     let signing = SigningKey::from_bytes(&TEST_KEY);
     signature_value(
         &signing.verifying_key().to_bytes(),
-        &signing.sign(&payload).to_bytes(),
+        &signing.sign(payload).to_bytes(),
     )
     .unwrap_or(ScVal::Void)
 }
@@ -132,7 +143,7 @@ mod tests {
     fn the_host_accepts_the_test_signature() {
         let env = Env::default();
         let (call, entry) = claim(&env);
-        enforce(&env, &[(0, &entry)]);
+        enforce(&env, &[(0, &entry)], &[]);
         assert!(invoke(&env, &call).is_ok());
     }
 
@@ -143,7 +154,7 @@ mod tests {
         if let SorobanAuthorizedFunction::ContractFn(args) = &mut entry.invocation.function {
             args.function_name = ScSymbol("other".try_into().unwrap());
         }
-        enforce(&env, &[(0, &entry)]);
+        enforce(&env, &[(0, &entry)], &[]);
         assert!(invoke(&env, &call).is_err());
     }
 
@@ -172,7 +183,7 @@ mod tests {
                 address: entry.authorizer.clone(),
                 nonce: 1,
                 signature_expiration_ledger: expires,
-                signature: sign_preimage(&env, &preimage),
+                signature: sign_hash(&preimage_hash(&env, &preimage)),
             }),
             root_invocation: entry.invocation.clone(),
         }]);
