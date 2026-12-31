@@ -1,6 +1,9 @@
 name: strayauth
 description: Fail the job when a part of a Stellar transaction can be submitted without the rest.
 author: strayauth contributors
+branding:
+  icon: shield
+  color: purple
 inputs:
   version:
     description: >
