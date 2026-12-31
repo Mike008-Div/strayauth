@@ -205,11 +205,23 @@ accepted ones into issues and credits you. A first answer comes within 24 to 48 
 are building, or to say what must stay together in your contract, use [Discussions](https://github.com/standing-order-labs/strayauth/discussions).
 
 **Contributors.** Thank you to
+[@akinosho-oluwatimilehin](https://github.com/akinosho-oluwatimilehin),
+[@beckyb-11](https://github.com/beckyb-11),
+[@BestBisong](https://github.com/BestBisong),
+[@BuddiBisong](https://github.com/BuddiBisong),
+[@Codesmith313](https://github.com/Codesmith313),
 [@codetiti01](https://github.com/codetiti01),
 [@devchinon](https://github.com/devchinon),
+[@efebeh-11](https://github.com/efebeh-11),
 [@hessax24](https://github.com/hessax24),
-[@newchannelid432-code](https://github.com/newchannelid432-code) and
-[@techrich90](https://github.com/techrich90), whose work is merged.
+[@JosephOladele](https://github.com/JosephOladele),
+[@Josh-leaz](https://github.com/Josh-leaz),
+[@Just-busayo](https://github.com/Just-busayo),
+[@newchannelid432-code](https://github.com/newchannelid432-code),
+[@techrich90](https://github.com/techrich90),
+[@temmy-lang23](https://github.com/temmy-lang23),
+[@Vic-Soso](https://github.com/Vic-Soso) and
+[@WebDeveloper-Jose](https://github.com/WebDeveloper-Jose), whose work is merged.
 
 Part of [Standing Order Labs](https://github.com/standing-order-labs), which builds tools for payments
 that do only what was agreed. Licensed under [Apache-2.0](LICENSE).
